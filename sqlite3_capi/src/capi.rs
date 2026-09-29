@@ -111,15 +111,41 @@ pub extern "C" fn droprust(ptr: *mut c_void) {
 #[macro_export]
 macro_rules! args {
     ($argc:expr, $argv:expr) => {
-        unsafe { ::core::slice::from_raw_parts($argv, $argc as usize) }
+        unsafe { &*$crate::raw_slice_mut($argv, $argc as ::core::ffi::c_int) }
     };
 }
 
 #[macro_export]
 macro_rules! args_mut {
     ($argc:expr, $argv:expr) => {
-        unsafe { ::core::slice::from_raw_parts_mut($argv, $argc as usize) }
+        unsafe { $crate::raw_slice_mut($argv, $argc as ::core::ffi::c_int) }
     };
+}
+
+/// A slice over memory SQLite handed us. SQLite returns a null pointer for
+/// NULL values, zero-length blobs and zero arguments, which
+/// `slice::from_raw_parts` does not allow, so those become an empty slice.
+///
+/// # Safety
+/// `ptr` must be null or valid for `len` reads for the lifetime `'a`.
+pub unsafe fn raw_slice<'a, T>(ptr: *const T, len: c_int) -> &'a [T] {
+    if ptr.is_null() || len <= 0 {
+        &[]
+    } else {
+        core::slice::from_raw_parts(ptr, len as usize)
+    }
+}
+
+/// The mutable form of [`raw_slice`].
+///
+/// # Safety
+/// `ptr` must be null or valid for `len` reads and writes for `'a`.
+pub unsafe fn raw_slice_mut<'a, T>(ptr: *mut T, len: c_int) -> &'a mut [T] {
+    if ptr.is_null() || len <= 0 {
+        &mut []
+    } else {
+        core::slice::from_raw_parts_mut(ptr, len as usize)
+    }
 }
 
 static mut SQLITE3_API: *mut api_routines = ptr::null_mut();
@@ -253,9 +279,11 @@ pub fn column_count(stmt: *mut stmt) -> c_int {
 
 pub fn column_text<'a>(stmt: *mut stmt, c: c_int) -> &'a str {
     unsafe {
-        let len = column_bytes(stmt, c);
+        // Text first, then its length: sqlite3_column_bytes() is only valid
+        // after the conversion. A NULL value gives a null pointer.
         let bytes = invoke_sqlite!(column_text, stmt, c);
-        let slice = core::slice::from_raw_parts(bytes as *const u8, len as usize);
+        let len = column_bytes(stmt, c);
+        let slice = raw_slice(bytes as *const u8, len);
         core::str::from_utf8_unchecked(slice)
     }
 }
@@ -545,9 +573,10 @@ pub fn user_data(ctx: *mut context) -> *mut c_void {
 
 pub fn value_text<'a>(arg1: *mut value) -> &'a str {
     unsafe {
-        let len = value_bytes(arg1);
+        // Text first, then its length (see column_text).
         let bytes = invoke_sqlite!(value_text, arg1);
-        let slice = core::slice::from_raw_parts(bytes as *const u8, len as usize);
+        let len = value_bytes(arg1);
+        let slice = raw_slice(bytes as *const u8, len);
         core::str::from_utf8_unchecked(slice)
     }
 }
@@ -562,9 +591,10 @@ pub fn value_bytes(arg1: *mut value) -> c_int {
 
 pub fn value_blob<'a>(value: *mut value) -> &'a [u8] {
     unsafe {
-        let n = value_bytes(value);
+        // A zero-length blob or NULL gives a null pointer.
         let b = invoke_sqlite!(value_blob, value);
-        core::slice::from_raw_parts(b.cast::<u8>(), n as usize)
+        let n = value_bytes(value);
+        raw_slice(b.cast::<u8>(), n)
     }
 }
 

@@ -678,8 +678,10 @@ impl ManagedStmt {
 
     #[inline]
     pub fn column_text(&self, i: i32) -> Result<&str, ResultCode> {
-        let len = column_bytes(self.stmt, i);
+        // Text first, then its length: sqlite3_column_bytes() is only valid
+        // after the conversion.
         let ptr = column_text_ptr(self.stmt, i);
+        let len = column_bytes(self.stmt, i);
         if ptr.is_null() {
             Err(ResultCode::NULL)
         } else {
@@ -692,12 +694,12 @@ impl ManagedStmt {
 
     #[inline]
     pub fn column_blob(&self, i: i32) -> Result<&[u8], ResultCode> {
-        let len = column_bytes(self.stmt, i);
         let ptr = column_blob(self.stmt, i);
+        let len = column_bytes(self.stmt, i);
         if ptr.is_null() {
             Err(ResultCode::NULL)
         } else {
-            Ok(unsafe { core::slice::from_raw_parts(ptr as *const u8, len as usize) })
+            Ok(unsafe { sqlite3_capi::raw_slice(ptr as *const u8, len) })
         }
     }
 
@@ -1050,9 +1052,10 @@ impl Stmt for *mut stmt {
 
     #[inline]
     fn column_blob(&self, i: i32) -> &[u8] {
-        let len = column_bytes(*self, i);
+        // A zero-length blob or NULL gives a null pointer.
         let ptr = column_blob(*self, i);
-        unsafe { core::slice::from_raw_parts(ptr as *const u8, len as usize) }
+        let len = column_bytes(*self, i);
+        unsafe { sqlite3_capi::raw_slice(ptr as *const u8, len) }
     }
 
     #[inline]
@@ -1249,7 +1252,7 @@ pub fn parse_vtab_args<'a>(
     argc: c_int,
     argv: *const *const c_char,
 ) -> Result<VTabArgs<'a>, Utf8Error> {
-    let raw_args = unsafe { slice::from_raw_parts(argv, argc as usize) };
+    let raw_args = unsafe { sqlite3_capi::raw_slice(argv, argc) };
     let mut args = Vec::with_capacity(argc as usize);
     for arg in raw_args {
         args.push(c_string_to_str(*arg)?);
