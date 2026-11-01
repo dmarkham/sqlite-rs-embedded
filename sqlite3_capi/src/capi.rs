@@ -126,13 +126,16 @@ macro_rules! args_mut {
 /// NULL values, zero-length blobs and zero arguments, which
 /// `slice::from_raw_parts` does not allow, so those become an empty slice.
 ///
+/// A non-null pointer is kept even when `len` is 0: for '' SQLite hands back
+/// a real, NUL-terminated buffer, and callers may rely on that pointer.
+///
 /// # Safety
 /// `ptr` must be null or valid for `len` reads for the lifetime `'a`.
 pub unsafe fn raw_slice<'a, T>(ptr: *const T, len: c_int) -> &'a [T] {
-    if ptr.is_null() || len <= 0 {
+    if ptr.is_null() {
         &[]
     } else {
-        core::slice::from_raw_parts(ptr, len as usize)
+        core::slice::from_raw_parts(ptr, len.max(0) as usize)
     }
 }
 
@@ -141,10 +144,10 @@ pub unsafe fn raw_slice<'a, T>(ptr: *const T, len: c_int) -> &'a [T] {
 /// # Safety
 /// `ptr` must be null or valid for `len` reads and writes for `'a`.
 pub unsafe fn raw_slice_mut<'a, T>(ptr: *mut T, len: c_int) -> &'a mut [T] {
-    if ptr.is_null() || len <= 0 {
+    if ptr.is_null() {
         &mut []
     } else {
-        core::slice::from_raw_parts_mut(ptr, len as usize)
+        core::slice::from_raw_parts_mut(ptr, len.max(0) as usize)
     }
 }
 
